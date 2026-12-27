@@ -2,7 +2,7 @@ import React, { createContext, useContext, useRef, useState, useEffect } from 'r
 import { io } from 'socket.io-client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from './AuthContext';
-import { SERVER_URL } from '../api/client';
+import { SERVER_URL } from '../config/api';
 
 const SOCKET_URL = SERVER_URL;
 

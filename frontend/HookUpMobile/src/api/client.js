@@ -1,10 +1,6 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-
-// Using machine's Wi-Fi LAN IP for physical device testing via Expo Go.
-// For Android emulator, use 'http://10.0.2.2:5000'; for iOS simulator, use 'http://localhost:5000'.
-export const SERVER_URL = 'http://192.168.100.10:5000';
-export const API_URL = `${SERVER_URL}/api`;
+import { API_URL } from '../config/api';
 
 const api = axios.create({
   baseURL: API_URL,
