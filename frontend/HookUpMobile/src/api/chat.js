@@ -1,5 +1,8 @@
 import api from './client';
 
-// GET /api/chat/:matchId?page=1&limit=50
-export const getChatHistory = (matchId, page = 1) =>
-  api.get(`/chat/${matchId}`, { params: { page, limit: 50 } });
+// GET /api/chat/:matchId?limit=50&before=<oldestMessageId>
+export const getChatHistory = (matchId, { before, limit = 50 } = {}) => {
+  const params = { limit };
+  if (before) params.before = before;
+  return api.get(`/chat/${matchId}`, { params });
+};

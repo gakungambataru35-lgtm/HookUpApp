@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
   StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator,
@@ -9,20 +9,26 @@ import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { getChatHistory } from '../api/chat';
 
+const PAGE_SIZE = 50;
+
 const ChatScreen = ({ route, navigation }) => {
   const { matchId, otherUser } = route.params;
   const { user }      = useAuth();
   const { getSocket } = useSocket();
   const myUserId      = user?._id || user?.id;
 
-  const [messages, setMessages]   = useState([]);
-  const [inputText, setInputText] = useState('');
-  const [loading, setLoading]     = useState(true);
-  const [isTyping, setIsTyping]   = useState(false);
+  // Stored newest-first for inverted FlatList (index 0 = bottom / newest)
+  const [messages, setMessages]       = useState([]);
+  const [inputText, setInputText]     = useState('');
+  const [loading, setLoading]         = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore]         = useState(false);
+  const [isTyping, setIsTyping]       = useState(false);
 
   const flatListRef       = useRef(null);
   const typingTimeoutRef  = useRef(null);
   const socketHandlersRef = useRef({});
+  const loadingMoreRef    = useRef(false);
 
   // ── Set navigation header ───────────────────────────
   useEffect(() => {
@@ -36,21 +42,52 @@ const ChatScreen = ({ route, navigation }) => {
     });
   }, [otherUser]);
 
-  // ── Load history + subscribe to socket events ───────
+  // ── Load newest 50 + subscribe to socket events ─────
   useEffect(() => {
-    loadHistory();
+    loadInitialHistory();
     setupSocket();
     return () => teardownSocket();
   }, [matchId]);
 
-  const loadHistory = async () => {
+  const loadInitialHistory = async () => {
     try {
-      const { data } = await getChatHistory(matchId);
-      setMessages(data.messages);
+      setLoading(true);
+      const { data } = await getChatHistory(matchId, { limit: PAGE_SIZE });
+      setMessages([...(data.messages || [])].reverse());
+      setHasMore(Boolean(data.hasMore));
     } catch (err) {
       console.log('Chat history error:', err?.response?.data?.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadOlderMessages = async () => {
+    if (!hasMore || loadingMoreRef.current || messages.length === 0) return;
+
+    const oldestMsg = messages[messages.length - 1];
+    if (!oldestMsg?._id) return;
+
+    try {
+      loadingMoreRef.current = true;
+      setLoadingMore(true);
+      const { data } = await getChatHistory(matchId, {
+        before: oldestMsg._id,
+        limit: PAGE_SIZE,
+      });
+
+      const olderNewestFirst = [...(data.messages || [])].reverse();
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => String(m._id)));
+        const uniqueOlder = olderNewestFirst.filter((m) => !seen.has(String(m._id)));
+        return [...prev, ...uniqueOlder];
+      });
+      setHasMore(Boolean(data.hasMore));
+    } catch (err) {
+      console.log('Load older messages error:', err?.response?.data?.message);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
     }
   };
 
@@ -67,11 +104,9 @@ const ChatScreen = ({ route, navigation }) => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       } catch (e) {}
       setMessages((prev) => {
-        // avoid duplicates
         if (prev.some((m) => String(m._id) === String(msg._id))) return prev;
-        return [...prev, msg];
+        return [msg, ...prev];
       });
-      scrollToBottom();
     };
 
     const onUserTyping = ({ userId }) => {
@@ -93,7 +128,6 @@ const ChatScreen = ({ route, navigation }) => {
     socketHandlersRef.current = { onReceiveMessage, onUserTyping, onUserStopTyping };
   };
 
-
   const teardownSocket = () => {
     const socket = getSocket();
     if (!socket) return;
@@ -102,10 +136,6 @@ const ChatScreen = ({ route, navigation }) => {
     if (onUserTyping)      socket.off('user_typing',      onUserTyping);
     if (onUserStopTyping)  socket.off('user_stop_typing', onUserStopTyping);
     clearTimeout(typingTimeoutRef.current);
-  };
-
-  const scrollToBottom = () => {
-    setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
   };
 
   // ── Send message ────────────────────────────────────
@@ -142,13 +172,14 @@ const ChatScreen = ({ route, navigation }) => {
   // ── Render a single message bubble ─────────────────
   const renderMessage = ({ item, index }) => {
     const isMe = String(item.sender?._id || item.sender) === String(myUserId);
-    const time  = new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const time = new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-    // Show date divider if first message or new day
-    const showDate = index === 0 || !sameDay(messages[index - 1]?.createdAt, item.createdAt);
+    // In newest-first array, index + 1 is the visually older message above this one
+    const olderMsg = messages[index + 1];
+    const showDate = index === messages.length - 1 || !sameDay(olderMsg?.createdAt, item.createdAt);
 
     return (
-      <>
+      <View>
         {showDate && (
           <View style={styles.dateDivider}>
             <Text style={styles.dateText}>{formatDate(item.createdAt)}</Text>
@@ -175,7 +206,7 @@ const ChatScreen = ({ route, navigation }) => {
             </Text>
           </View>
         </View>
-      </>
+      </View>
     );
   };
 
@@ -194,15 +225,24 @@ const ChatScreen = ({ route, navigation }) => {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
       >
-        {/* Message list */}
+        {/* Message list (inverted: newest at bottom, scrolling up loads older) */}
         <FlatList
           ref={flatListRef}
           data={messages}
+          inverted={messages.length > 0}
           keyExtractor={(item) => String(item._id)}
           renderItem={renderMessage}
           contentContainerStyle={styles.messageList}
-          onContentSizeChange={scrollToBottom}
+          onEndReached={loadOlderMessages}
+          onEndReachedThreshold={0.2}
           showsVerticalScrollIndicator={false}
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={styles.loadingMore}>
+                <ActivityIndicator size="small" color="#FF4458" />
+              </View>
+            ) : null
+          }
           ListEmptyComponent={
             <View style={styles.emptyChat}>
               <Text style={styles.emptyChatEmoji}>👋</Text>
@@ -270,6 +310,7 @@ const styles = StyleSheet.create({
   flex:        { flex: 1 },
   centered:    { flex: 1, justifyContent: 'center', alignItems: 'center' },
   messageList: { padding: 16, paddingBottom: 8 },
+  loadingMore: { paddingVertical: 12, alignItems: 'center' },
 
   dateDivider: { alignItems: 'center', marginVertical: 12 },
   dateText:    { fontSize: 12, color: '#bbb', fontWeight: '600', backgroundColor: '#F5F5F5', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10 },
