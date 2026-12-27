@@ -28,14 +28,21 @@ router.post('/register', async (req, res) => {
     const { name, email, password, age, gender } = req.body;
 
     // Basic validation
-    if (!name || !email || !password) {
-      return res.status(400).json({ message: 'Name, email and password are required' });
+    if (!name || !email || !password || age === undefined || age === null || String(age).trim() === '') {
+      return res.status(400).json({ message: 'Name, email, password, and age are required' });
     }
     if (password.length < 6) {
       return res.status(400).json({ message: 'Password must be at least 6 characters' });
     }
-    if (age && age < 18) {
+    const parsedAge = Number(age);
+    if (!Number.isInteger(parsedAge)) {
+      return res.status(400).json({ message: 'Age must be a valid whole number' });
+    }
+    if (parsedAge < 18) {
       return res.status(400).json({ message: 'You must be at least 18 years old' });
+    }
+    if (parsedAge > 100) {
+      return res.status(400).json({ message: 'Age must be 100 or under' });
     }
 
     // Check duplicate email
@@ -45,7 +52,7 @@ router.post('/register', async (req, res) => {
     }
 
     // Create user (password hashed by pre-save hook in model)
-    const user = new User({ name, email, password, age, gender });
+    const user = new User({ name, email, password, age: parsedAge, gender });
     await user.save();
 
     const token = signToken(user._id);

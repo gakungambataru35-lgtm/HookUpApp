@@ -54,7 +54,13 @@ router.put('/', auth, async (req, res) => {
     if (bio        !== undefined) updates.bio       = bio;
     if (interests  !== undefined) updates.interests = interests;
     if (photos     !== undefined) updates.photos    = photos;
-    if (age        !== undefined) updates.age       = age;
+    if (age        !== undefined) {
+      const parsedAge = Number(age);
+      if (!Number.isInteger(parsedAge) || parsedAge < 18 || parsedAge > 100) {
+        return res.status(400).json({ message: 'Age must be a whole number between 18 and 100' });
+      }
+      updates.age = parsedAge;
+    }
     if (gender     !== undefined) updates.gender    = gender;
     if (location   !== undefined) updates.location  = location;
 

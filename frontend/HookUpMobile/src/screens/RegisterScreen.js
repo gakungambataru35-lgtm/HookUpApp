@@ -21,16 +21,17 @@ const RegisterScreen = ({ navigation }) => {
   const handleRegister = async () => {
     const { name, email, password, age, gender } = form;
 
-    if (!name.trim() || !email.trim() || !password.trim()) {
-      Alert.alert('Missing fields', 'Name, email and password are required.');
+    if (!name.trim() || !email.trim() || !password.trim() || !age.trim()) {
+      Alert.alert('Missing fields', 'Name, email, password and age are required.');
       return;
     }
     if (password.length < 6) {
       Alert.alert('Weak password', 'Password must be at least 6 characters.');
       return;
     }
-    if (age && Number(age) < 18) {
-      Alert.alert('Age restriction', 'You must be at least 18 years old.');
+    const parsedAge = Number(age);
+    if (!Number.isInteger(parsedAge) || parsedAge < 18 || parsedAge > 100) {
+      Alert.alert('Age restriction', 'You must be between 18 and 100 years old.');
       return;
     }
 
@@ -40,7 +41,7 @@ const RegisterScreen = ({ navigation }) => {
         name: name.trim(),
         email: email.trim().toLowerCase(),
         password,
-        age: age ? Number(age) : undefined,
+        age: parsedAge,
         gender: gender || undefined,
       });
       // Navigation happens automatically via AuthContext → navigator
