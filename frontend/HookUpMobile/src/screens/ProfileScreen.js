@@ -7,7 +7,7 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '../context/AuthContext';
-import { updateProfile, uploadProfilePhoto } from '../api/profile';
+import { updateProfile, uploadProfilePhoto, deleteProfilePhoto } from '../api/profile';
 
 const ALL_INTERESTS = [
   '🎵 Music', '🏔️ Hiking', '✈️ Travel', '🍳 Cooking', '🎮 Gaming',
@@ -17,7 +17,7 @@ const ALL_INTERESTS = [
 ];
 
 const ProfileScreen = () => {
-  const { user, logout } = useAuth();
+  const { user, updateUser, logout } = useAuth();
   const [bio, setBio]                       = useState(user?.bio || '');
   const [selected, setSelected]             = useState(user?.interests || []);
   const [photos, setPhotos]                 = useState(user?.photos || []);
@@ -55,6 +55,7 @@ const ProfileScreen = () => {
         const { data } = await uploadProfilePhoto(result.assets[0].uri);
         const updatedPhotos = data.user?.photos || [...photos, data.photoUrl];
         setPhotos(updatedPhotos);
+        if (data.user) updateUser(data.user);
 
         try {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -70,10 +71,45 @@ const ProfileScreen = () => {
     }
   };
 
+  const handleSetMainPhoto = async (index) => {
+    if (index === 0) return;
+    const reordered = [photos[index], ...photos.filter((_, i) => i !== index)];
+    setPhotos(reordered);
+    try {
+      const { data } = await updateProfile({ photos: reordered });
+      if (data.user) updateUser(data.user);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (err) {
+      Alert.alert('Error', err.response?.data?.message || 'Could not reorder photo.');
+    }
+  };
+
+  const handleDeletePhoto = (photoUrl) => {
+    Alert.alert('Remove Photo', 'Delete this photo from your profile?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const { data } = await deleteProfilePhoto(photoUrl);
+            const updatedPhotos = data.user?.photos || photos.filter((p) => p !== photoUrl);
+            setPhotos(updatedPhotos);
+            if (data.user) updateUser(data.user);
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          } catch (err) {
+            Alert.alert('Error', err.response?.data?.message || 'Failed to delete photo.');
+          }
+        },
+      },
+    ]);
+  };
+
   const handleSave = async () => {
     try {
       setLoading(true);
-      await updateProfile({ bio: bio.trim(), interests: selected, photos });
+      const { data } = await updateProfile({ bio: bio.trim(), interests: selected, photos });
+      if (data.user) updateUser(data.user);
       setSaved(true);
       try {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -117,15 +153,25 @@ const ProfileScreen = () => {
 
       {/* Photo Gallery Grid */}
       <Text style={styles.label}>Photos</Text>
+      <Text style={styles.sublabel}>Tap a photo to make it your main photo</Text>
       <View style={styles.photosRow}>
         {photos.map((uri, idx) => (
-          <View key={idx} style={styles.photoThumbWrapper}>
-            <Image source={{ uri }} style={styles.photoThumb} />
+          <View key={`${uri}-${idx}`} style={styles.photoThumbWrapper}>
+            <TouchableOpacity onPress={() => handleSetMainPhoto(idx)} activeOpacity={0.85}>
+              <Image source={{ uri }} style={styles.photoThumb} />
+            </TouchableOpacity>
             {idx === 0 && (
               <View style={styles.mainBadge}>
                 <Text style={styles.mainBadgeText}>Main</Text>
               </View>
             )}
+            <TouchableOpacity
+              style={styles.deletePhotoBtn}
+              onPress={() => handleDeletePhoto(uri)}
+              hitSlop={{ top: 6, right: 6, bottom: 6, left: 6 }}
+            >
+              <Text style={styles.deletePhotoText}>✕</Text>
+            </TouchableOpacity>
           </View>
         ))}
         {photos.length < 6 && (
@@ -225,7 +271,8 @@ const styles = StyleSheet.create({
   name:  { fontSize: 24, fontWeight: '800', color: '#1a1a1a' },
   meta:  { fontSize: 14, color: '#aaa', marginTop: 4, textTransform: 'capitalize' },
 
-  label: { fontSize: 16, fontWeight: '700', color: '#333', marginBottom: 10 },
+  label:    { fontSize: 16, fontWeight: '700', color: '#333', marginBottom: 10 },
+  sublabel: { fontSize: 12, color: '#aaa', marginTop: -6, marginBottom: 12 },
 
   photosRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 24 },
   photoThumbWrapper: { position: 'relative' },
@@ -236,6 +283,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6,
   },
   mainBadgeText: { color: '#fff', fontSize: 10, fontWeight: '700' },
+  deletePhotoBtn: {
+    position: 'absolute', top: 4, right: 4,
+    width: 22, height: 22, borderRadius: 11,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    justifyContent: 'center', alignItems: 'center',
+  },
+  deletePhotoText: { color: '#fff', fontSize: 11, fontWeight: '800' },
   addPhotoBox: {
     width: 90, height: 115, borderRadius: 12,
     borderWidth: 2, borderStyle: 'dashed', borderColor: '#FF4458',

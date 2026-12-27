@@ -17,7 +17,7 @@ const ALL_INTERESTS = [
 ];
 
 const ProfileSetupScreen = ({ navigation }) => {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
   const [bio, setBio]                       = useState('');
   const [selected, setSelected]             = useState([]);
   const [photoUri, setPhotoUri]             = useState(null);
@@ -49,6 +49,7 @@ const ProfileSetupScreen = ({ navigation }) => {
         setUploadingPhoto(true);
         const { data } = await uploadProfilePhoto(result.assets[0].uri);
         setPhotoUri(data.photoUrl);
+        if (data.user) updateUser(data.user);
         try {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         } catch (e) {}
@@ -72,11 +73,12 @@ const ProfileSetupScreen = ({ navigation }) => {
 
     try {
       setLoading(true);
-      await updateProfile({
+      const { data } = await updateProfile({
         bio: bio.trim(),
         interests: selected,
         photos: photoUri ? [photoUri] : [],
       });
+      if (data.user) updateUser(data.user);
       try {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch (e) {}

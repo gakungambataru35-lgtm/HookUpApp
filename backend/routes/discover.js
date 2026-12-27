@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const auth = require('../middleware/auth');
 const User = require('../models/User');
@@ -26,20 +27,25 @@ function calculateDistanceKm(coords1, coords2) {
 }
 
 // ── GET potential matches ────────────────────────────
-// GET /api/discover/users?lng=...&lat=...&maxDistance=100
+// GET /api/discover/users?lng=...&lat=...&maxDistance=100&gender=female
 router.get('/users', auth, async (req, res) => {
   try {
     const myId = req.user._id;
-    const { lng, lat } = req.query;
+    const { lng, lat, maxDistance, gender } = req.query;
 
     // Find all users this person has already swiped
     const alreadySwiped = await Swipe.find({ swiper: myId }).select('swiped');
     const swipedIds = alreadySwiped.map((s) => s.swiped);
 
-    // Fetch unswiped users
-    const users = await User.find({
+    const query = {
       _id: { $ne: myId, $nin: swipedIds },
-    })
+    };
+    if (gender && gender !== 'all') {
+      query.gender = gender;
+    }
+
+    // Fetch unswiped users matching optional gender filter
+    const users = await User.find(query)
       .select('-password -email')
       .lean();
 
@@ -53,6 +59,12 @@ router.get('/users', auth, async (req, res) => {
       const distanceKm = calculateDistanceKm(myCoords, u.location?.coordinates);
       return { ...u, distanceKm };
     });
+
+    // Optional distance radius filter when location is available
+    const maxDistNum = maxDistance ? parseFloat(maxDistance) : null;
+    if (maxDistNum && maxDistNum > 0 && myCoords && (myCoords[0] !== 0 || myCoords[1] !== 0)) {
+      results = results.filter((u) => u.distanceKm === null || u.distanceKm <= maxDistNum);
+    }
 
     // Sort by distance if location is available
     if (myCoords && (myCoords[0] !== 0 || myCoords[1] !== 0)) {
@@ -81,8 +93,19 @@ router.post('/swipe', auth, async (req, res) => {
     if (!swipedId || !direction) {
       return res.status(400).json({ message: 'swipedId and direction are required' });
     }
+    if (!mongoose.Types.ObjectId.isValid(swipedId)) {
+      return res.status(400).json({ message: 'Invalid swipedId' });
+    }
+    if (String(swipedId) === String(myId)) {
+      return res.status(400).json({ message: 'Cannot swipe on yourself' });
+    }
     if (!['left', 'right'].includes(direction)) {
       return res.status(400).json({ message: 'direction must be "left" or "right"' });
+    }
+
+    const targetExists = await User.exists({ _id: swipedId });
+    if (!targetExists) {
+      return res.status(404).json({ message: 'Target user not found' });
     }
 
     // Record the swipe (upsert in case of retry)
@@ -141,11 +164,13 @@ router.get('/matches', auth, async (req, res) => {
       .sort({ createdAt: -1 });
 
     // Flatten: return array of matched user objects with match date
-    const result = matches.map((m) => ({
-      matchId: m._id,
-      matchedAt: m.createdAt,
-      user: m.users[0], // after populate + filter, only the other user remains
-    }));
+    const result = matches
+      .filter((m) => m.users && m.users.length > 0 && m.users[0])
+      .map((m) => ({
+        matchId: m._id,
+        matchedAt: m.createdAt,
+        user: m.users[0], // after populate + filter, only the other user remains
+      }));
 
     res.status(200).json({ matches: result });
   } catch (err) {

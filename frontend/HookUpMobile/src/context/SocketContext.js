@@ -2,8 +2,9 @@ import React, { createContext, useContext, useRef, useState, useEffect } from 'r
 import { io } from 'socket.io-client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from './AuthContext';
+import { SERVER_URL } from '../api/client';
 
-const SOCKET_URL = 'http://10.0.2.2:5000';
+const SOCKET_URL = SERVER_URL;
 
 const SocketContext = createContext(null);
 
@@ -12,14 +13,16 @@ export const SocketProvider = ({ children }) => {
   const socketRef = useRef(null);
   const [connected, setConnected] = useState(false);
 
+  const userId = user?._id || user?.id;
+
   useEffect(() => {
-    if (user) {
+    if (userId) {
       connectSocket();
     } else {
       disconnectSocket();
     }
     return () => disconnectSocket();
-  }, [user?._id]); // reconnect if user changes
+  }, [userId]); // reconnect if user changes
 
   const connectSocket = async () => {
     if (socketRef.current?.connected) return;

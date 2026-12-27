@@ -15,11 +15,31 @@ const SWIPE_THRESHOLD = SW * 0.25;
 // Pastel card colors (cycle through when no photo)
 const CARD_COLORS = ['#FF6B6B','#FF8E53','#F7971E','#56CCF2','#6FCF97','#BB6BD9','#F2994A'];
 
-const DiscoverScreen = () => {
-  const [profiles, setProfiles]   = useState([]);
+const GENDER_OPTIONS = [
+  { label: 'Everyone',   value: 'all' },
+  { label: 'Women',      value: 'female' },
+  { label: 'Men',        value: 'male' },
+  { label: 'Non-binary', value: 'non-binary' },
+];
+
+const DISTANCE_OPTIONS = [
+  { label: 'Any',    value: null },
+  { label: '10 km',  value: 10 },
+  { label: '25 km',  value: 25 },
+  { label: '50 km',  value: 50 },
+  { label: '100 km', value: 100 },
+];
+
+const DiscoverScreen = ({ navigation }) => {
+  const [profiles, setProfiles]         = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [loading, setLoading]     = useState(true);
-  const [matchUser, setMatchUser] = useState(null);
+  const [loading, setLoading]           = useState(true);
+  const [matchInfo, setMatchInfo]       = useState(null); // { user, matchId }
+
+  // Filter state
+  const [filterVisible, setFilterVisible] = useState(false);
+  const [genderFilter, setGenderFilter]   = useState('all');
+  const [maxDistance, setMaxDistance]     = useState(null);
 
   // Refs to avoid stale closures inside PanResponder
   const profilesRef     = useRef([]);
@@ -48,7 +68,7 @@ const DiscoverScreen = () => {
             coordinates: [loc.coords.longitude, loc.coords.latitude],
           },
         }).catch(() => {});
-        await fetchProfiles(loc.coords.longitude, loc.coords.latitude);
+        await fetchProfiles({ lng: loc.coords.longitude, lat: loc.coords.latitude });
         return;
       }
     } catch (e) {
@@ -57,18 +77,28 @@ const DiscoverScreen = () => {
     await fetchProfiles();
   };
 
-  const fetchProfiles = async (lng, lat) => {
+  const fetchProfiles = async (overrides = {}) => {
     try {
       setLoading(true);
-      const coordLng = lng ?? userCoordsRef.current?.longitude;
-      const coordLat = lat ?? userCoordsRef.current?.latitude;
-      const { data } = await getDiscoverUsers(coordLng, coordLat);
+      const lng = overrides.lng ?? userCoordsRef.current?.longitude;
+      const lat = overrides.lat ?? userCoordsRef.current?.latitude;
+      const gender = overrides.gender !== undefined ? overrides.gender : genderFilter;
+      const dist   = overrides.maxDistance !== undefined ? overrides.maxDistance : maxDistance;
+
+      const { data } = await getDiscoverUsers({ lng, lat, maxDistance: dist, gender });
+      currentIndexRef.current = 0;
+      setCurrentIndex(0);
       setProfiles(data.users);
     } catch (err) {
       console.log('Fetch profiles error:', err?.response?.data?.message);
     } finally {
       setLoading(false);
     }
+  };
+
+  const applyFilters = () => {
+    setFilterVisible(false);
+    fetchProfiles({ gender: genderFilter, maxDistance });
   };
 
   const resetPosition = () => {
@@ -98,11 +128,11 @@ const DiscoverScreen = () => {
 
     try {
       const { data } = await swipeUser({ swipedId: profile._id, direction });
-      if (direction === 'right' && data.isMatch) {
+      if (direction === 'right' && data.isMatch && data.match?._id) {
         try {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         } catch (e) {}
-        setMatchUser(profile);
+        setMatchInfo({ user: profile, matchId: data.match._id });
       }
     } catch (err) {
       console.log('Swipe API error:', err?.response?.data?.message);
@@ -163,6 +193,13 @@ const DiscoverScreen = () => {
     ],
   };
 
+  const handleMessageMatch = () => {
+    if (!matchInfo) return;
+    const { matchId, user } = matchInfo;
+    setMatchInfo(null);
+    navigation.navigate('Chat', { matchId, otherUser: user });
+  };
+
   // ── Render ───────────────────────────────────────
   if (loading) {
     return (
@@ -179,8 +216,8 @@ const DiscoverScreen = () => {
         <View style={styles.emptyState}>
           <Text style={styles.emptyEmoji}>😮‍💨</Text>
           <Text style={styles.emptyTitle}>You've seen everyone!</Text>
-          <Text style={styles.emptySub}>Check back later for new people</Text>
-          <TouchableOpacity style={styles.refreshBtn} onPress={fetchProfiles}>
+          <Text style={styles.emptySub}>Try adjusting your filters or check back later</Text>
+          <TouchableOpacity style={styles.refreshBtn} onPress={() => fetchProfiles()}>
             <Text style={styles.refreshText}>Refresh</Text>
           </TouchableOpacity>
         </View>
@@ -195,7 +232,6 @@ const DiscoverScreen = () => {
         const isTop   = i === 0;
         const scale   = 1 - i * 0.04;
         const translateY = i * -10;
-
         const hasPhoto = profile.photos && profile.photos.length > 0;
 
         if (isTop) {
@@ -279,11 +315,21 @@ const DiscoverScreen = () => {
       .reverse();
   };
 
+  const hasActiveFilters = genderFilter !== 'all' || maxDistance !== null;
+
   return (
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>🔥 Discover</Text>
+        <TouchableOpacity
+          style={[styles.filterBtn, hasActiveFilters && styles.filterBtnActive]}
+          onPress={() => setFilterVisible(true)}
+        >
+          <Text style={[styles.filterBtnText, hasActiveFilters && styles.filterBtnTextActive]}>
+            ⚙️ Filters
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {/* Card stack */}
@@ -302,16 +348,65 @@ const DiscoverScreen = () => {
       )}
 
       {/* Match Modal */}
-      <Modal visible={!!matchUser} transparent animationType="fade">
+      <Modal visible={!!matchInfo} transparent animationType="fade">
         <View style={styles.matchOverlay}>
           <Text style={styles.matchEmoji}>🎉</Text>
           <Text style={styles.matchTitle}>It's a Match!</Text>
           <Text style={styles.matchSub}>
-            You and {matchUser?.name} liked each other
+            You and {matchInfo?.user?.name} liked each other
           </Text>
-          <TouchableOpacity style={styles.matchBtn} onPress={() => setMatchUser(null)}>
-            <Text style={styles.matchBtnText}>Keep Swiping</Text>
+          <TouchableOpacity style={styles.matchBtn} onPress={handleMessageMatch}>
+            <Text style={styles.matchBtnText}>Send a Message 💬</Text>
           </TouchableOpacity>
+          <TouchableOpacity style={styles.keepSwipingBtn} onPress={() => setMatchInfo(null)}>
+            <Text style={styles.keepSwipingText}>Keep Swiping</Text>
+          </TouchableOpacity>
+        </View>
+      </Modal>
+
+      {/* Filter Modal */}
+      <Modal visible={filterVisible} transparent animationType="slide">
+        <View style={styles.filterOverlay}>
+          <View style={styles.filterSheet}>
+            <Text style={styles.filterTitle}>Discovery Preferences</Text>
+
+            <Text style={styles.filterLabel}>Show Me</Text>
+            <View style={styles.optionsRow}>
+              {GENDER_OPTIONS.map((opt) => (
+                <TouchableOpacity
+                  key={opt.value}
+                  style={[styles.optionChip, genderFilter === opt.value && styles.optionChipActive]}
+                  onPress={() => setGenderFilter(opt.value)}
+                >
+                  <Text style={[styles.optionText, genderFilter === opt.value && styles.optionTextActive]}>
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.filterLabel}>Maximum Distance</Text>
+            <View style={styles.optionsRow}>
+              {DISTANCE_OPTIONS.map((opt) => (
+                <TouchableOpacity
+                  key={String(opt.value)}
+                  style={[styles.optionChip, maxDistance === opt.value && styles.optionChipActive]}
+                  onPress={() => setMaxDistance(opt.value)}
+                >
+                  <Text style={[styles.optionText, maxDistance === opt.value && styles.optionTextActive]}>
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <TouchableOpacity style={styles.applyBtn} onPress={applyFilters}>
+              <Text style={styles.applyBtnText}>Apply Filters</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.cancelBtn} onPress={() => setFilterVisible(false)}>
+              <Text style={styles.cancelBtnText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </Modal>
     </View>
@@ -323,8 +418,15 @@ const styles = StyleSheet.create({
   centered:    { flex: 1, justifyContent: 'center', alignItems: 'center' },
   loadingText: { marginTop: 12, color: '#aaa', fontSize: 15 },
 
-  header:      { paddingTop: 56, paddingBottom: 12, paddingHorizontal: 24 },
-  headerTitle: { fontSize: 28, fontWeight: '800', color: '#1a1a1a' },
+  header: {
+    paddingTop: 56, paddingBottom: 12, paddingHorizontal: 24,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+  },
+  headerTitle:         { fontSize: 28, fontWeight: '800', color: '#1a1a1a' },
+  filterBtn:           { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: '#eee' },
+  filterBtnActive:     { backgroundColor: '#FFF0F2', borderColor: '#FF4458' },
+  filterBtnText:       { fontSize: 13, fontWeight: '700', color: '#555' },
+  filterBtnTextActive: { color: '#FF4458' },
 
   cardStack: {
     flex: 1,
@@ -396,11 +498,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
-  distanceBadgeText: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: '700',
-  },
+  distanceBadgeText: { color: '#fff', fontSize: 12, fontWeight: '700' },
   cardName: { fontSize: 24, fontWeight: '800', color: '#fff' },
   cardBio:  { fontSize: 14, color: 'rgba(255,255,255,0.85)', marginBottom: 10, lineHeight: 20 },
   tagsRow:  { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
@@ -421,12 +519,28 @@ const styles = StyleSheet.create({
   refreshBtn: { paddingHorizontal: 28, paddingVertical: 12, borderRadius: 24, backgroundColor: '#FF4458' },
   refreshText: { color: '#fff', fontWeight: '700', fontSize: 15 },
 
-  matchOverlay: { flex: 1, backgroundColor: 'rgba(255,68,88,0.95)', justifyContent: 'center', alignItems: 'center', padding: 32 },
-  matchEmoji:   { fontSize: 72, marginBottom: 16 },
-  matchTitle:   { fontSize: 42, fontWeight: '900', color: '#fff', marginBottom: 10 },
-  matchSub:     { fontSize: 18, color: 'rgba(255,255,255,0.85)', textAlign: 'center', marginBottom: 40 },
-  matchBtn:     { backgroundColor: '#fff', borderRadius: 32, paddingHorizontal: 36, paddingVertical: 16 },
-  matchBtnText: { color: '#FF4458', fontWeight: '800', fontSize: 17 },
+  matchOverlay:   { flex: 1, backgroundColor: 'rgba(255,68,88,0.95)', justifyContent: 'center', alignItems: 'center', padding: 32 },
+  matchEmoji:     { fontSize: 72, marginBottom: 16 },
+  matchTitle:     { fontSize: 42, fontWeight: '900', color: '#fff', marginBottom: 10 },
+  matchSub:       { fontSize: 18, color: 'rgba(255,255,255,0.85)', textAlign: 'center', marginBottom: 40 },
+  matchBtn:       { backgroundColor: '#fff', borderRadius: 32, paddingHorizontal: 36, paddingVertical: 16, marginBottom: 16 },
+  matchBtnText:   { color: '#FF4458', fontWeight: '800', fontSize: 17 },
+  keepSwipingBtn: { paddingVertical: 10 },
+  keepSwipingText:{ color: '#fff', fontWeight: '600', fontSize: 15, opacity: 0.9 },
+
+  filterOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  filterSheet:   { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: 36 },
+  filterTitle:   { fontSize: 22, fontWeight: '800', color: '#1a1a1a', marginBottom: 20 },
+  filterLabel:   { fontSize: 14, fontWeight: '700', color: '#555', marginBottom: 10, marginTop: 8 },
+  optionsRow:    { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+  optionChip:    { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1.5, borderColor: '#ddd', backgroundColor: '#fff' },
+  optionChipActive: { backgroundColor: '#FF4458', borderColor: '#FF4458' },
+  optionText:       { fontSize: 13, color: '#555', fontWeight: '600' },
+  optionTextActive: { color: '#fff', fontWeight: '700' },
+  applyBtn:      { backgroundColor: '#FF4458', borderRadius: 14, paddingVertical: 15, alignItems: 'center', marginTop: 12 },
+  applyBtnText:  { color: '#fff', fontSize: 16, fontWeight: '800' },
+  cancelBtn:     { alignItems: 'center', paddingVertical: 12, marginTop: 4 },
+  cancelBtnText: { color: '#999', fontSize: 15, fontWeight: '600' },
 });
 
 export default DiscoverScreen;

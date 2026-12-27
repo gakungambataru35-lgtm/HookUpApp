@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const fs = require('fs');
 const path = require('path');
 const multer = require('multer');
 const auth = require('../middleware/auth');
@@ -60,7 +61,7 @@ router.put('/', auth, async (req, res) => {
     const user = await User.findByIdAndUpdate(
       req.user._id,
       { $set: updates },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).select('-password');
 
     res.status(200).json({ message: 'Profile updated', user });
@@ -114,6 +115,42 @@ router.post('/upload-photo', auth, upload.single('photo'), async (req, res) => {
   } catch (err) {
     console.error('Upload photo error:', err);
     res.status(500).json({ message: 'Server error during photo upload' });
+  }
+});
+
+// ── DELETE profile photo ─────────────────────────────
+// DELETE /api/profile/photo
+router.delete('/photo', auth, async (req, res) => {
+  try {
+    const photoUrl = req.body?.photoUrl || req.query?.photoUrl;
+    if (!photoUrl) {
+      return res.status(400).json({ message: 'photoUrl is required' });
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.user._id,
+      { $pull: { photos: photoUrl } },
+      { returnDocument: 'after' }
+    ).select('-password');
+
+    // Clean up local uploaded file if it belongs to /uploads/
+    const uploadsMarker = '/uploads/';
+    const idx = photoUrl.indexOf(uploadsMarker);
+    if (idx !== -1) {
+      const filename = path.basename(photoUrl.slice(idx + uploadsMarker.length));
+      if (filename && filename.startsWith(`photo-${req.user._id}-`)) {
+        const filePath = path.join(__dirname, '../uploads', filename);
+        fs.promises.unlink(filePath).catch(() => {});
+      }
+    }
+
+    res.status(200).json({
+      message: 'Photo removed',
+      user,
+    });
+  } catch (err) {
+    console.error('Delete photo error:', err);
+    res.status(500).json({ message: 'Server error removing photo' });
   }
 });
 

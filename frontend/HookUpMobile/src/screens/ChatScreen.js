@@ -13,6 +13,7 @@ const ChatScreen = ({ route, navigation }) => {
   const { matchId, otherUser } = route.params;
   const { user }      = useAuth();
   const { getSocket } = useSocket();
+  const myUserId      = user?._id || user?.id;
 
   const [messages, setMessages]   = useState([]);
   const [inputText, setInputText] = useState('');
@@ -74,11 +75,11 @@ const ChatScreen = ({ route, navigation }) => {
     };
 
     const onUserTyping = ({ userId }) => {
-      if (String(userId) !== String(user._id)) setIsTyping(true);
+      if (String(userId) !== String(myUserId)) setIsTyping(true);
     };
 
     const onUserStopTyping = ({ userId }) => {
-      if (String(userId) !== String(user._id)) setIsTyping(false);
+      if (String(userId) !== String(myUserId)) setIsTyping(false);
     };
 
     socket.on('receive_message',  onReceiveMessage);
@@ -140,7 +141,7 @@ const ChatScreen = ({ route, navigation }) => {
 
   // ── Render a single message bubble ─────────────────
   const renderMessage = ({ item, index }) => {
-    const isMe = String(item.sender?._id || item.sender) === String(user._id);
+    const isMe = String(item.sender?._id || item.sender) === String(myUserId);
     const time  = new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
     // Show date divider if first message or new day

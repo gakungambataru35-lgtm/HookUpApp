@@ -4,6 +4,12 @@ import { loginUser, registerUser, getMe } from '../api/auth';
 
 const AuthContext = createContext(null);
 
+const normalizeUser = (u) => {
+  if (!u) return null;
+  const uid = u._id || u.id;
+  return { ...u, _id: uid, id: uid };
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser]       = useState(null);
   const [token, setToken]     = useState(null);
@@ -17,7 +23,7 @@ export const AuthProvider = ({ children }) => {
         if (savedToken) {
           setToken(savedToken);
           const { data } = await getMe();
-          setUser(data.user);
+          setUser(normalizeUser(data.user));
         }
       } catch (err) {
         // Token expired or invalid — clear storage
@@ -34,7 +40,7 @@ export const AuthProvider = ({ children }) => {
     const { data } = await registerUser(formData);
     await AsyncStorage.setItem('token', data.token);
     setToken(data.token);
-    setUser(data.user);
+    setUser(normalizeUser(data.user));
     return data;
   };
 
@@ -43,8 +49,13 @@ export const AuthProvider = ({ children }) => {
     const { data } = await loginUser({ email, password });
     await AsyncStorage.setItem('token', data.token);
     setToken(data.token);
-    setUser(data.user);
+    setUser(normalizeUser(data.user));
     return data;
+  };
+
+  // ── Update local user state after profile edits ────
+  const updateUser = (updatedUser) => {
+    setUser((prev) => normalizeUser({ ...(prev || {}), ...(updatedUser || {}) }));
   };
 
   // ── Logout ─────────────────────────────────────────
@@ -55,7 +66,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, register, login, logout }}>
+    <AuthContext.Provider value={{ user, token, loading, register, login, updateUser, logout }}>
       {children}
     </AuthContext.Provider>
   );

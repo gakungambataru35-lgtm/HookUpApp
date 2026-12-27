@@ -4,6 +4,19 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const auth = require('../middleware/auth');
 
+// Helper: format public user payload consistently across auth routes
+const formatUserPayload = (user) => ({
+  _id: user._id,
+  id: user._id,
+  name: user.name,
+  email: user.email,
+  age: user.age,
+  gender: user.gender,
+  bio: user.bio,
+  photos: user.photos,
+  interests: user.interests,
+});
+
 // Helper: sign a JWT for a user
 const signToken = (userId) =>
   jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '7d' });
@@ -40,13 +53,7 @@ router.post('/register', async (req, res) => {
     res.status(201).json({
       message: 'Account created successfully',
       token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        age: user.age,
-        gender: user.gender,
-      },
+      user: formatUserPayload(user),
     });
   } catch (error) {
     console.error('Register error:', error);
@@ -81,16 +88,7 @@ router.post('/login', async (req, res) => {
     res.status(200).json({
       message: 'Login successful',
       token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        age: user.age,
-        gender: user.gender,
-        bio: user.bio,
-        photos: user.photos,
-        interests: user.interests,
-      },
+      user: formatUserPayload(user),
     });
   } catch (error) {
     console.error('Login error:', error);

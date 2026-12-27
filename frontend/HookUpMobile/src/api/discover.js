@@ -1,17 +1,15 @@
-import axios from 'axios';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import api from './client';
 
-const BASE_URL = 'http://10.0.2.2:5000/api';
+export const getDiscoverUsers = ({ lng, lat, maxDistance, gender } = {}) => {
+  const params = {};
+  if (lng !== undefined && lat !== undefined) {
+    params.lng = lng;
+    params.lat = lat;
+  }
+  if (maxDistance) params.maxDistance = maxDistance;
+  if (gender && gender !== 'all') params.gender = gender;
+  return api.get('/discover/users', { params });
+};
 
-const api = axios.create({ baseURL: BASE_URL, headers: { 'Content-Type': 'application/json' } });
-
-api.interceptors.request.use(async (config) => {
-  const token = await AsyncStorage.getItem('token');
-  if (token) config.headers.Authorization = `Bearer ${token}`;
-  return config;
-});
-
-export const getDiscoverUsers = (lng, lat) =>
-  api.get('/discover/users', { params: (lng && lat) ? { lng, lat } : {} });
-export const swipeUser        = (data) => api.post('/discover/swipe', data);
-export const getMyMatches     = () => api.get('/discover/matches');
+export const swipeUser    = (data) => api.post('/discover/swipe', data);
+export const getMyMatches = ()     => api.get('/discover/matches');
