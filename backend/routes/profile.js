@@ -76,7 +76,7 @@ router.put('/', auth, async (req, res) => {
 router.get('/:id', auth, async (req, res) => {
   try {
     const user = await User.findById(req.params.id)
-      .select('-password -email'); // hide private fields
+      .select('-password -email -location'); // hide private fields and coordinates
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });

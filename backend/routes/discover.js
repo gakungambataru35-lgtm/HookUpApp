@@ -54,10 +54,11 @@ router.get('/users', auth, async (req, res) => {
       ? [parseFloat(lng), parseFloat(lat)]
       : req.user.location?.coordinates;
 
-    // Attach distanceKm to each user
+    // Attach rounded distanceKm and strip exact location coordinates
     let results = users.map((u) => {
       const distanceKm = calculateDistanceKm(myCoords, u.location?.coordinates);
-      return { ...u, distanceKm };
+      const { location, ...publicUser } = u;
+      return { ...publicUser, distanceKm };
     });
 
     // Optional distance radius filter when location is available
@@ -158,7 +159,7 @@ router.get('/matches', auth, async (req, res) => {
     const matches = await Match.find({ users: myId })
       .populate({
         path: 'users',
-        select: '-password -email',
+        select: '-password -email -location',
         match: { _id: { $ne: myId } }, // return the OTHER user's info
       })
       .sort({ createdAt: -1 });
