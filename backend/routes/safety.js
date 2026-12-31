@@ -8,7 +8,57 @@ const Message = require('../models/Message');
 const Block = require('../models/Block');
 const Report = require('../models/Report');
 const { REPORT_REASONS } = require('../models/Report');
-const { deleteMatchAndMessages } = require('../utils/safety');
+const { endMatch } = require('../utils/safety');
+
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
+// ── GET recently ended matches (last 30 days, for safety reporting) ──
+// GET /api/safety/recently-ended
+router.get('/recently-ended', auth, async (req, res) => {
+  try {
+    const myId = req.user._id;
+    const cutoff = new Date(Date.now() - THIRTY_DAYS_MS);
+
+    const endedMatches = await Match.find({
+      users: myId,
+      status: 'ended',
+      endedAt: { $gte: cutoff },
+    })
+      .populate({
+        path: 'users',
+        select: 'name photos',
+        match: { _id: { $ne: myId } },
+      })
+      .sort({ endedAt: -1 });
+
+    const matchIds = endedMatches.map((m) => m._id);
+    const existingReports = await Report.find({
+      reporter: myId,
+      matchId: { $in: matchIds },
+    }).select('matchId');
+    const reportedMatchIds = new Set(existingReports.map((r) => String(r.matchId)));
+
+    const results = endedMatches
+      .filter((m) => m.users && m.users.length > 0 && m.users[0])
+      .map((m) => ({
+        matchId: m._id,
+        endedAt: m.endedAt,
+        endReason: m.endReason,
+        endedByMe: String(m.endedBy) === String(myId),
+        alreadyReported: reportedMatchIds.has(String(m._id)),
+        user: {
+          _id: m.users[0]._id,
+          name: m.users[0].name,
+          photos: m.users[0].photos,
+        },
+      }));
+
+    res.status(200).json({ matches: results });
+  } catch (err) {
+    console.error('Recently ended error:', err);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
 
 // ── UNMATCH ──────────────────────────────────────────
 // POST /api/safety/unmatch
@@ -23,12 +73,19 @@ router.post('/unmatch', auth, async (req, res) => {
       if (!mongoose.Types.ObjectId.isValid(matchId)) {
         return res.status(400).json({ message: 'Invalid matchId' });
       }
-      match = await Match.findOne({ _id: matchId, users: myId });
+      match = await Match.findOne({
+        _id: matchId,
+        users: myId,
+        status: { $ne: 'ended' },
+      });
     } else if (userId) {
       if (!mongoose.Types.ObjectId.isValid(userId)) {
         return res.status(400).json({ message: 'Invalid userId' });
       }
-      match = await Match.findOne({ users: { $all: [myId, userId] } });
+      match = await Match.findOne({
+        users: { $all: [myId, userId] },
+        status: { $ne: 'ended' },
+      });
     } else {
       return res.status(400).json({ message: 'matchId or userId is required' });
     }
@@ -37,11 +94,11 @@ router.post('/unmatch', auth, async (req, res) => {
       return res.status(404).json({ message: 'Match not found' });
     }
 
-    const removedMatchId = await deleteMatchAndMessages(match, req.app.get('io'), 'unmatched');
+    const endedMatchId = await endMatch(match, myId, req.app.get('io'), 'unmatched');
 
     res.status(200).json({
       message: 'Unmatched successfully',
-      matchId: removedMatchId,
+      matchId: endedMatchId,
     });
   } catch (err) {
     console.error('Unmatch error:', err);
@@ -75,10 +132,14 @@ router.post('/block', auth, async (req, res) => {
       { upsert: true, returnDocument: 'after' }
     );
 
-    // End any existing match and delete its messages
-    const existingMatch = await Match.findOne({ users: { $all: [myId, targetUserId] } });
-    const endedMatchId = await deleteMatchAndMessages(
-      existingMatch,
+    // End any active match between these users (preserving messages for 30-day safety reporting)
+    const activeMatch = await Match.findOne({
+      users: { $all: [myId, targetUserId] },
+      status: { $ne: 'ended' },
+    });
+    const endedMatchId = await endMatch(
+      activeMatch,
+      myId,
       req.app.get('io'),
       'blocked'
     );
@@ -119,7 +180,7 @@ router.post('/report', auth, async (req, res) => {
       return res.status(404).json({ message: 'Reported user not found' });
     }
 
-    // Locate any match between reporter and reported user so we can snapshot recent chat messages
+    // Locate the relevant match (active or recently ended) so we can attach recent chat messages
     let match = null;
     if (matchId && mongoose.Types.ObjectId.isValid(matchId)) {
       match = await Match.findOne({
@@ -128,7 +189,8 @@ router.post('/report', auth, async (req, res) => {
       });
     }
     if (!match) {
-      match = await Match.findOne({ users: { $all: [myId, reportedUserId] } });
+      match = await Match.findOne({ users: { $all: [myId, reportedUserId] } })
+        .sort({ createdAt: -1 });
     }
 
     let recentMessages = [];
@@ -163,6 +225,7 @@ router.post('/report', auth, async (req, res) => {
         reported: report.reported,
         reason: report.reason,
         details: report.details,
+        matchId: report.matchId,
         recentMessagesCount: report.recentMessages.length,
         createdAt: report.createdAt,
       },

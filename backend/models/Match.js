@@ -8,9 +8,28 @@ const MatchSchema = new mongoose.Schema({
       required: true,
     },
   ],
+  status: {
+    type: String,
+    enum: ['active', 'ended'],
+    default: 'active',
+  },
+  endedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+  },
+  endedAt: {
+    type: Date,
+    default: null,
+  },
+  endReason: {
+    type: String,
+    enum: ['unmatched', 'blocked', null],
+    default: null,
+  },
 }, { timestamps: true });
 
-// Quick lookup: find matches for a given user
-MatchSchema.index({ users: 1 });
+// Quick lookup: active matches and 30-day recently ended matches for a user
+MatchSchema.index({ users: 1, status: 1, endedAt: -1 });
 
 module.exports = mongoose.model('Match', MatchSchema);

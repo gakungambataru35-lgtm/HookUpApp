@@ -1,5 +1,8 @@
 import api from './client';
 
+export const getRecentlyEnded = () =>
+  api.get('/safety/recently-ended');
+
 export const unmatchUser = (matchId) =>
   api.post('/safety/unmatch', { matchId });
 

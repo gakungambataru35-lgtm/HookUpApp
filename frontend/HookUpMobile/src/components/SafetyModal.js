@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Modal, View, Text, TouchableOpacity, TextInput,
   StyleSheet, Alert, ActivityIndicator, KeyboardAvoidingView, Platform,
@@ -19,20 +19,29 @@ const SafetyModal = ({
   onClose,
   targetUser,
   matchId = null,
+  reportOnly = false,
   onUnmatched,
   onBlocked,
   onReported,
 }) => {
-  const [mode, setMode]       = useState('menu'); // 'menu' | 'report'
+  const [mode, setMode]       = useState(reportOnly ? 'report' : 'menu'); // 'menu' | 'report'
   const [reason, setReason]   = useState('harassment');
   const [details, setDetails] = useState('');
   const [busy, setBusy]       = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setMode(reportOnly ? 'report' : 'menu');
+      setReason('harassment');
+      setDetails('');
+    }
+  }, [visible, reportOnly]);
 
   const targetId   = targetUser?._id || targetUser?.id;
   const targetName = targetUser?.name || 'this user';
 
   const resetAndClose = () => {
-    setMode('menu');
+    setMode(reportOnly ? 'report' : 'menu');
     setReason('harassment');
     setDetails('');
     onClose?.();
@@ -193,8 +202,11 @@ const SafetyModal = ({
               <TouchableOpacity style={styles.submitBtn} onPress={handleConfirmReport}>
                 <Text style={styles.submitText}>Submit Report</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.cancelBtn} onPress={() => setMode('menu')}>
-                <Text style={styles.cancelText}>Back</Text>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => (reportOnly ? resetAndClose() : setMode('menu'))}
+              >
+                <Text style={styles.cancelText}>{reportOnly ? 'Cancel' : 'Back'}</Text>
               </TouchableOpacity>
             </>
           )}

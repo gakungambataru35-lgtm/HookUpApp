@@ -138,10 +138,13 @@ router.post('/swipe', auth, async (req, res) => {
       });
 
       if (theyLikedMe) {
-        // Create match (avoid duplicates)
-        const existingMatch = await Match.findOne({ users: { $all: [myId, swipedId] } });
+        // Reuse only an active match; if a previous match ended, start a fresh one
+        const existingMatch = await Match.findOne({
+          users: { $all: [myId, swipedId] },
+          status: { $ne: 'ended' },
+        });
         if (!existingMatch) {
-          match = await Match.create({ users: [myId, swipedId] });
+          match = await Match.create({ users: [myId, swipedId], status: 'active' });
         } else {
           match = existingMatch;
         }
@@ -168,7 +171,7 @@ router.get('/matches', auth, async (req, res) => {
     const blockedIds = await getBlockedUserIds(myId);
     const blockedSet = new Set(blockedIds.map(String));
 
-    const matches = await Match.find({ users: myId })
+    const matches = await Match.find({ users: myId, status: { $ne: 'ended' } })
       .populate({
         path: 'users',
         select: '-password -email -location',

@@ -1,7 +1,6 @@
 const mongoose = require('mongoose');
 const Block = require('../models/Block');
 const Match = require('../models/Match');
-const Message = require('../models/Message');
 
 /**
  * Returns all user IDs that have a block relationship with `userId`
@@ -37,11 +36,15 @@ async function isBlockedBetween(userAId, userBId) {
 
 /**
  * Verifies `matchId` is valid, `userId` belongs to the match,
- * and neither member has blocked the other. Returns the Match doc or null.
+ * the match has not ended, and neither member has blocked the other.
  */
 async function verifyAuthorizedMatch(matchId, userId) {
   if (!mongoose.Types.ObjectId.isValid(matchId)) return null;
-  const match = await Match.findOne({ _id: matchId, users: userId });
+  const match = await Match.findOne({
+    _id: matchId,
+    users: userId,
+    status: { $ne: 'ended' },
+  });
   if (!match) return null;
 
   const otherUserId = match.users.find((id) => String(id) !== String(userId));
@@ -52,14 +55,18 @@ async function verifyAuthorizedMatch(matchId, userId) {
 }
 
 /**
- * Deletes a match and all of its messages, and optionally notifies the socket room.
+ * Marks a match as ended (preserving the match and messages for 30-day safety reporting)
+ * and kicks any connected sockets out of its room.
  */
-async function deleteMatchAndMessages(match, io, reason) {
+async function endMatch(match, endedByUserId, io, reason) {
   if (!match) return null;
   const matchId = String(match._id);
 
-  await Message.deleteMany({ matchId: match._id });
-  await Match.deleteOne({ _id: match._id });
+  match.status = 'ended';
+  match.endedBy = endedByUserId;
+  match.endedAt = new Date();
+  match.endReason = reason;
+  await match.save();
 
   if (io) {
     io.to(matchId).emit('match_ended', { matchId, reason });
@@ -72,5 +79,5 @@ module.exports = {
   getBlockedUserIds,
   isBlockedBetween,
   verifyAuthorizedMatch,
-  deleteMatchAndMessages,
+  endMatch,
 };
