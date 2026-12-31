@@ -8,6 +8,7 @@ import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
 import { getDiscoverUsers, swipeUser } from '../api/discover';
 import { updateProfile } from '../api/profile';
+import SafetyModal from '../components/SafetyModal';
 
 const { width: SW, height: SH } = Dimensions.get('window');
 const SWIPE_THRESHOLD = SW * 0.25;
@@ -35,6 +36,7 @@ const DiscoverScreen = ({ navigation }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading]           = useState(true);
   const [matchInfo, setMatchInfo]       = useState(null); // { user, matchId }
+  const [safetyTarget, setSafetyTarget] = useState(null);
 
   // Filter state
   const [filterVisible, setFilterVisible] = useState(false);
@@ -156,7 +158,8 @@ const DiscoverScreen = ({ navigation }) => {
 
   const panResponder = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 5 || Math.abs(g.dy) > 5,
       onPanResponderMove: (_, g) => {
         position.setValue({ x: g.dx, y: g.dy });
       },
@@ -254,6 +257,15 @@ const DiscoverScreen = ({ navigation }) => {
                   <Text style={styles.avatarText}>{profile.name?.charAt(0).toUpperCase()}</Text>
                 </View>
               )}
+
+              {/* Safety menu button (Block / Report) */}
+              <TouchableOpacity
+                style={styles.cardSafetyBtn}
+                onPress={() => setSafetyTarget(profile)}
+                hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
+              >
+                <Text style={styles.cardSafetyText}>⋯</Text>
+              </TouchableOpacity>
 
               {/* LIKE stamp */}
               <Animated.View style={[styles.stamp, styles.likeStamp, { opacity: likeOpacity }]}>
@@ -409,6 +421,16 @@ const DiscoverScreen = ({ navigation }) => {
           </View>
         </View>
       </Modal>
+
+      <SafetyModal
+        visible={!!safetyTarget}
+        onClose={() => setSafetyTarget(null)}
+        targetUser={safetyTarget}
+        onBlocked={(blockedId) => {
+          position.setValue({ x: 0, y: 0 });
+          setProfiles((prev) => prev.filter((p) => String(p._id) !== String(blockedId)));
+        }}
+      />
     </View>
   );
 };
@@ -474,6 +496,20 @@ const styles = StyleSheet.create({
     top: '28%',
   },
   avatarText: { fontSize: 48, fontWeight: '800', color: '#fff' },
+
+  cardSafetyBtn: {
+    position: 'absolute',
+    top: 16,
+    right: 16,
+    zIndex: 20,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  cardSafetyText: { color: '#fff', fontSize: 20, fontWeight: '800', marginTop: -2 },
 
   cardInfo: {
     width: '100%',

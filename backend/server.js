@@ -13,16 +13,17 @@ const mongoose = require('mongoose');
 const cors     = require('cors');
 const jwt      = require('jsonwebtoken');
 
-// Models
+// Models & Helpers
 const User    = require('./models/User');
-const Match   = require('./models/Match');
 const Message = require('./models/Message');
+const { verifyAuthorizedMatch } = require('./utils/safety');
 
 // Routes
 const authRoutes     = require('./routes/auth');
 const profileRoutes  = require('./routes/profile');
 const discoverRoutes = require('./routes/discover');
 const chatRoutes     = require('./routes/chat');
+const safetyRoutes   = require('./routes/safety');
 
 const app    = express();
 const server = http.createServer(app);
@@ -31,6 +32,7 @@ const server = http.createServer(app);
 const io = new Server(server, {
   cors: { origin: '*', methods: ['GET', 'POST'] },
 });
+app.set('io', io);
 
 // ── Socket.io JWT middleware ──────────────────────────
 io.use(async (socket, next) => {
@@ -56,9 +58,10 @@ io.on('connection', (socket) => {
   // ── Join a match chat room ──────────────────────────
   socket.on('join_room', async ({ matchId }) => {
     try {
-      // Verify user belongs to this match
-      const match = await Match.findOne({ _id: matchId, users: socket.user._id });
-      if (!match) return socket.emit('error', { message: 'Not part of this match' });
+      const match = await verifyAuthorizedMatch(matchId, socket.user._id);
+      if (!match) {
+        return socket.emit('error', { message: 'Not authorised for this match' });
+      }
 
       socket.join(matchId);
       console.log(`💬 ${socket.user.name} joined room ${matchId}`);
@@ -72,9 +75,11 @@ io.on('connection', (socket) => {
     try {
       if (!content?.trim()) return;
 
-      // Verify user belongs to this match
-      const match = await Match.findOne({ _id: matchId, users: socket.user._id });
-      if (!match) return socket.emit('error', { message: 'Not part of this match' });
+      const match = await verifyAuthorizedMatch(matchId, socket.user._id);
+      if (!match) {
+        socket.leave(matchId);
+        return socket.emit('error', { message: 'Not authorised for this match' });
+      }
 
       // Persist to DB
       const message = await Message.create({
@@ -100,22 +105,36 @@ io.on('connection', (socket) => {
   });
 
   // ── Typing indicators ───────────────────────────────
-  socket.on('typing', ({ matchId }) => {
-    socket.to(matchId).emit('user_typing', {
-      userId: socket.user._id,
-      name:   socket.user.name,
-    });
+  socket.on('typing', async ({ matchId }) => {
+    try {
+      const match = await verifyAuthorizedMatch(matchId, socket.user._id);
+      if (!match) return socket.leave(matchId);
+      socket.to(matchId).emit('user_typing', {
+        userId: socket.user._id,
+        name:   socket.user.name,
+      });
+    } catch (err) {
+      console.error('typing error:', err);
+    }
   });
 
-  socket.on('stop_typing', ({ matchId }) => {
-    socket.to(matchId).emit('user_stop_typing', {
-      userId: socket.user._id,
-    });
+  socket.on('stop_typing', async ({ matchId }) => {
+    try {
+      const match = await verifyAuthorizedMatch(matchId, socket.user._id);
+      if (!match) return socket.leave(matchId);
+      socket.to(matchId).emit('user_stop_typing', {
+        userId: socket.user._id,
+      });
+    } catch (err) {
+      console.error('stop_typing error:', err);
+    }
   });
 
   // ── Mark messages as read ───────────────────────────
   socket.on('mark_read', async ({ matchId }) => {
     try {
+      const match = await verifyAuthorizedMatch(matchId, socket.user._id);
+      if (!match) return socket.leave(matchId);
       await Message.updateMany(
         { matchId, sender: { $ne: socket.user._id }, read: false },
         { $set: { read: true } }
@@ -151,6 +170,7 @@ app.use('/api/auth',     authRoutes);
 app.use('/api/profile',  profileRoutes);
 app.use('/api/discover', discoverRoutes);
 app.use('/api/chat',     chatRoutes);
+app.use('/api/safety',   safetyRoutes);
 
 // ============ 404 HANDLER ============
 app.use((req, res) => {

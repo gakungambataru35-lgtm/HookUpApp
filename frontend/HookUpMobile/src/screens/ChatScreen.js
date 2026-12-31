@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
   StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator,
-  SafeAreaView, Image,
+  SafeAreaView, Image, Alert,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { getChatHistory } from '../api/chat';
+import SafetyModal from '../components/SafetyModal';
 
 const PAGE_SIZE = 50;
 
@@ -24,6 +25,7 @@ const ChatScreen = ({ route, navigation }) => {
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore]         = useState(false);
   const [isTyping, setIsTyping]       = useState(false);
+  const [safetyVisible, setSafetyVisible] = useState(false);
 
   const flatListRef       = useRef(null);
   const typingTimeoutRef  = useRef(null);
@@ -39,6 +41,15 @@ const ChatScreen = ({ route, navigation }) => {
       headerTintColor:  '#FF4458',
       headerTitleStyle: { fontWeight: '800', color: '#1a1a1a' },
       headerBackTitleVisible: false,
+      headerRight: () => (
+        <TouchableOpacity
+          onPress={() => setSafetyVisible(true)}
+          style={styles.headerMenuBtn}
+          hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
+        >
+          <Text style={styles.headerMenuText}>⋯</Text>
+        </TouchableOpacity>
+      ),
     });
   }, [otherUser]);
 
@@ -117,24 +128,39 @@ const ChatScreen = ({ route, navigation }) => {
       if (String(userId) !== String(myUserId)) setIsTyping(false);
     };
 
+    const onMatchEnded = ({ matchId: endedId }) => {
+      if (String(endedId) === String(matchId)) {
+        Alert.alert('Chat Unavailable', 'This match has ended.', [
+          { text: 'OK', onPress: () => navigation.goBack() },
+        ]);
+      }
+    };
+
     socket.on('receive_message',  onReceiveMessage);
     socket.on('user_typing',      onUserTyping);
     socket.on('user_stop_typing', onUserStopTyping);
+    socket.on('match_ended',      onMatchEnded);
 
     // Mark messages as read when entering chat
     socket.emit('mark_read', { matchId });
 
     // Store handlers on ref for cleanup
-    socketHandlersRef.current = { onReceiveMessage, onUserTyping, onUserStopTyping };
+    socketHandlersRef.current = {
+      onReceiveMessage,
+      onUserTyping,
+      onUserStopTyping,
+      onMatchEnded,
+    };
   };
 
   const teardownSocket = () => {
     const socket = getSocket();
     if (!socket) return;
-    const { onReceiveMessage, onUserTyping, onUserStopTyping } = socketHandlersRef.current;
+    const { onReceiveMessage, onUserTyping, onUserStopTyping, onMatchEnded } = socketHandlersRef.current;
     if (onReceiveMessage)  socket.off('receive_message',  onReceiveMessage);
     if (onUserTyping)      socket.off('user_typing',      onUserTyping);
     if (onUserStopTyping)  socket.off('user_stop_typing', onUserStopTyping);
+    if (onMatchEnded)      socket.off('match_ended',      onMatchEnded);
     clearTimeout(typingTimeoutRef.current);
   };
 
@@ -283,6 +309,15 @@ const ChatScreen = ({ route, navigation }) => {
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
+
+      <SafetyModal
+        visible={safetyVisible}
+        onClose={() => setSafetyVisible(false)}
+        targetUser={otherUser}
+        matchId={matchId}
+        onUnmatched={() => navigation.goBack()}
+        onBlocked={() => navigation.goBack()}
+      />
     </SafeAreaView>
   );
 };
@@ -309,6 +344,8 @@ const styles = StyleSheet.create({
   container:   { flex: 1, backgroundColor: '#fff' },
   flex:        { flex: 1 },
   centered:    { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  headerMenuBtn:  { paddingHorizontal: 8, paddingVertical: 4 },
+  headerMenuText: { fontSize: 22, fontWeight: '800', color: '#333' },
   messageList: { padding: 16, paddingBottom: 8 },
   loadingMore: { paddingVertical: 12, alignItems: 'center' },
 

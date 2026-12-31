@@ -5,6 +5,7 @@ const path = require('path');
 const multer = require('multer');
 const auth = require('../middleware/auth');
 const User = require('../models/User');
+const { isBlockedBetween } = require('../utils/safety');
 
 // Configure Multer storage
 const storage = multer.diskStorage({
@@ -81,6 +82,14 @@ router.put('/', auth, async (req, res) => {
 // GET /api/profile/:id
 router.get('/:id', auth, async (req, res) => {
   try {
+    if (!require('mongoose').Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid user ID' });
+    }
+
+    if (await isBlockedBetween(req.user._id, req.params.id)) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
     const user = await User.findById(req.params.id)
       .select('-password -email -location'); // hide private fields and coordinates
 

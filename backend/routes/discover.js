@@ -5,6 +5,7 @@ const auth = require('../middleware/auth');
 const User = require('../models/User');
 const Swipe = require('../models/Swipe');
 const Match = require('../models/Match');
+const { getBlockedUserIds, isBlockedBetween } = require('../utils/safety');
 
 // Haversine formula to calculate km distance between [lng, lat] points
 function calculateDistanceKm(coords1, coords2) {
@@ -33,12 +34,18 @@ router.get('/users', auth, async (req, res) => {
     const myId = req.user._id;
     const { lng, lat, maxDistance, gender } = req.query;
 
-    // Find all users this person has already swiped
-    const alreadySwiped = await Swipe.find({ swiper: myId }).select('swiped');
-    const swipedIds = alreadySwiped.map((s) => s.swiped);
+    // Find all users this person has already swiped or has a block relationship with
+    const [alreadySwiped, blockedIds] = await Promise.all([
+      Swipe.find({ swiper: myId }).select('swiped'),
+      getBlockedUserIds(myId),
+    ]);
+    const excludedIds = [
+      ...alreadySwiped.map((s) => s.swiped),
+      ...blockedIds,
+    ];
 
     const query = {
-      _id: { $ne: myId, $nin: swipedIds },
+      _id: { $ne: myId, $nin: excludedIds },
     };
     if (gender && gender !== 'all') {
       query.gender = gender;
@@ -108,6 +115,9 @@ router.post('/swipe', auth, async (req, res) => {
     if (!targetExists) {
       return res.status(404).json({ message: 'Target user not found' });
     }
+    if (await isBlockedBetween(myId, swipedId)) {
+      return res.status(403).json({ message: 'Action not allowed' });
+    }
 
     // Record the swipe (upsert in case of retry)
     await Swipe.findOneAndUpdate(
@@ -155,6 +165,8 @@ router.post('/swipe', auth, async (req, res) => {
 router.get('/matches', auth, async (req, res) => {
   try {
     const myId = req.user._id;
+    const blockedIds = await getBlockedUserIds(myId);
+    const blockedSet = new Set(blockedIds.map(String));
 
     const matches = await Match.find({ users: myId })
       .populate({
@@ -164,9 +176,9 @@ router.get('/matches', auth, async (req, res) => {
       })
       .sort({ createdAt: -1 });
 
-    // Flatten: return array of matched user objects with match date
+    // Flatten and filter out missing or blocked users
     const result = matches
-      .filter((m) => m.users && m.users.length > 0 && m.users[0])
+      .filter((m) => m.users && m.users.length > 0 && m.users[0] && !blockedSet.has(String(m.users[0]._id)))
       .map((m) => ({
         matchId: m._id,
         matchedAt: m.createdAt,

@@ -4,6 +4,7 @@ const router  = express.Router();
 const auth    = require('../middleware/auth');
 const Match   = require('../models/Match');
 const Message = require('../models/Message');
+const { verifyAuthorizedMatch } = require('../utils/safety');
 
 // ── GET chat history for a match (newest 50 by default, older via ?before=<msgId>) ──
 // GET /api/chat/:matchId?limit=50&before=<messageId>
@@ -18,8 +19,8 @@ router.get('/:matchId', auth, async (req, res) => {
       return res.status(400).json({ message: 'Invalid matchId' });
     }
 
-    // Verify requesting user is part of this match
-    const match = await Match.findOne({ _id: matchId, users: req.user._id });
+    // Verify requesting user is part of this match and neither user is blocked
+    const match = await verifyAuthorizedMatch(matchId, req.user._id);
     if (!match) {
       return res.status(403).json({ message: 'Not authorised to view this chat' });
     }
